@@ -1,0 +1,91 @@
+name: Web CI and Security Pipeline
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  code-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: HTML validation
+        run: npx --yes htmlhint@1.1.4 index.html
+      - name: CSS validation
+        run: npx --yes stylelint@16 style.css
+      - name: JavaScript syntax validation
+        run: node --check script.js
+      - name: JavaScript code quality
+        run: npx --yes eslint@9 script.js
+
+  testing:
+    runs-on: ubuntu-latest
+    needs: code-quality
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run functional tests
+        run: node --test script.test.js
+      - name: Build status
+        run: echo "BUILD AND TEST SUCCESS"
+
+  security-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "json"
+          output: "trivy-report.json"
+          severity: "HIGH,CRITICAL"
+          scanners: "vuln,misconfig,secret"
+          exit-code: "1"
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-security-report
+          path: trivy-report.json
+      - name: Gitleaks code scan
+        if: always()
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "true"
+
+  pipeline-summary:
+    runs-on: ubuntu-latest
+    needs: [code-quality, testing, security-check]
+    if: always()
+    steps:
+      - name: Generate execution summary
+        run: |
+          echo "## CI Pipeline Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Stage | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Code Quality | ${{ needs.code-quality.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Functional Testing | ${{ needs.testing.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Security Checks | ${{ needs.security-check.result }} |" >> "$GITHUB_STEP_SUMMARY"
